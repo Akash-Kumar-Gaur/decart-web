@@ -12,11 +12,29 @@ interface HistoryEntry {
 
 const PRESETS = ["Anime hero", "Renaissance oil painting", "Cyberpunk neon", "Vintage 16mm film"];
 
+// Credits per second by model id, assuming 1 credit = $0.01 (inferred from
+// the observed ~28 credits for a ~14s lucy-2.1 session at $0.02/sec — Decart's
+// own pricing page only states $/sec, so verify this against your account's
+// billing page if it matters for exact numbers).
+// See https://docs.platform.decart.ai/getting-started/pricing
+const CREDITS_PER_SECOND: Record<string, number> = {
+  "lucy-2.1": 2,
+  "lucy-restyle-2": 1,
+  "lucy-vton-3": 2,
+};
+// All four presets below are pure style transforms, not character/reference-image
+// swaps — lucy-restyle-2 is purpose-built for that and half the price of lucy-2.1.
+const MODEL_ID = "lucy-restyle-2";
+// Hard ceiling so a forgotten tab can never run past a fixed cost, independent
+// of the tab-hidden/beforeunload checks below.
+const MAX_SESSION_SECONDS = 90;
+
 export default function App() {
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [promptValue, setPromptValue] = useState("");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [sessionSeconds, setSessionSeconds] = useState(0);
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const outputVideoRef = useRef<HTMLVideoElement>(null);
@@ -37,15 +55,30 @@ export default function App() {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     setStatus("idle");
+    setSessionSeconds(0);
   }, []);
 
   useEffect(() => () => stop(), [stop]);
+
+  // Billing is purely time-connected, not per-prompt — so the biggest cost
+  // lever is not leaving a session open when nobody's looking at it.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden && realtimeClientRef.current) stop();
+    };
+    window.addEventListener("beforeunload", stop);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("beforeunload", stop);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [stop]);
 
   const start = async () => {
     setErrorMsg(null);
     setStatus("connecting");
 
-    const model = models.realtime("lucy-latest");
+    const model = models.realtime(MODEL_ID);
 
     // 1. Camera
     let stream: MediaStream;
@@ -68,9 +101,10 @@ export default function App() {
     if (localVideoRef.current) localVideoRef.current.srcObject = stream;
 
     // 2. Short-lived token from our backend — the real key stays server-side.
+    const apiBase = import.meta.env.VITE_API_BASE ?? "";
     let token: { apiKey: string };
     try {
-      const res = await fetch("/api/token", { method: "POST" });
+      const res = await fetch(`${apiBase}/api/token`, { method: "POST" });
       if (!res.ok) throw new Error(`Token request failed (${res.status})`);
       token = await res.json();
     } catch {
@@ -96,11 +130,18 @@ export default function App() {
           prompt: { text: "Subtle color grade, keep the person unchanged.", enhance: true },
         },
       });
+      realtimeClientRef.current = realtimeClient;
       realtimeClient.on("error", () => {
         setErrorMsg("Realtime connection error.");
         setStatus("error");
       });
-      realtimeClientRef.current = realtimeClient;
+      realtimeClient.on("generationTick", ({ seconds }: { seconds: number }) => {
+        setSessionSeconds(seconds);
+        if (seconds >= MAX_SESSION_SECONDS) {
+          setErrorMsg(`Session limit (${MAX_SESSION_SECONDS}s) reached — disconnected automatically.`);
+          stop();
+        }
+      });
       setStatus("live");
     } catch {
       setErrorMsg("Failed to start the realtime session.");
@@ -130,7 +171,15 @@ export default function App() {
         <div className="wordmark">
           SIGNAL<span className="wordmark-accent">LAB</span>
         </div>
-        <div className={`status-pill status-${status}`}>{statusLabel[status]}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {status === "live" && (
+            <div className="cost-readout">
+              {sessionSeconds}s/{MAX_SESSION_SECONDS}s ·{" "}
+              {Math.round(sessionSeconds * (CREDITS_PER_SECOND[MODEL_ID] ?? 0))} credits
+            </div>
+          )}
+          <div className={`status-pill status-${status}`}>{statusLabel[status]}</div>
+        </div>
       </header>
 
       <main className="stage">
