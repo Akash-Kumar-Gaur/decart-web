@@ -1,0 +1,43 @@
+:root {
+  --bg: #0a0c10;
+  --panel: #12151b;
+  --panel-border: #1f242e;
+  --text: #e7e9ee;
+  --text-dim: #6b7280;
+  --amber: #ffb454;
+  --violet: #9d7cff;
+  --green: #3ddc84;
+  --red: #ff5c5c;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-display);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
